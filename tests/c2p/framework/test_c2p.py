@@ -94,3 +94,31 @@ def test_result_to_oscal():
                 filter(lambda x: x.name != 'evaluated-on', actual_s.props)
             )
     write_test_result_to_file(OUTPUT_PATH, assessment_results.json(exclude_none=True, indent=2))
+
+
+def test_result_to_oscal_with_component_without_control_implementations(tmp_path):
+    """control-implementations is optional on a defined component, e.g. a supporting service
+    listed for completeness. Such a component contributes no reviewed controls."""
+    root = json.loads(COMPONENT_DEFINITION_TEST_DATA.read_text(encoding='utf8'))
+    root['component-definition']['components'].append(
+        {
+            'uuid': '7d8a2c0e-3b1f-4c6a-9e2d-5f4b8a1c0d93',
+            'type': 'service',
+            'title': 'Logging',
+            'description': 'Supporting service with no control implementations',
+        }
+    )
+    component_definition = tmp_path / 'component-definition.json'
+    component_definition.write_text(json.dumps(root), encoding='utf8')
+
+    c2p_config = C2PConfig()
+    c2p_config.compliance = ComplianceOscal()
+    c2p_config.compliance.component_definition = component_definition.as_posix()
+    c2p_config.pvp_name = 'OCM'
+    c2p_config.result_title = 'TEST Assessment Results'
+    c2p_config.result_description = 'OSCAL Assessment Results from TEST'
+    c2p_config.pvp_result = PVPResult.parse_file(PVP_RESULT_TEST_DATA)
+
+    actual = C2P(c2p_config).result_to_oscal().results[0]
+    expect = AssessmentResults.parse_file(EXPECTED_ASSESSMENT_RESULTS_DATA).results[0]
+    assert actual.reviewed_controls == expect.reviewed_controls
