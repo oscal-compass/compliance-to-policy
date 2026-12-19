@@ -190,7 +190,7 @@ jobs:
           while :; do
             count=$((count+1))
             echo "Check if ${NAME} ${VERSION} is available or not ...$count"
-            if pip index versions -i https://test.pypi.org/simple/ "$NAME" | grep -F "$VERSION"; then
+            if pip index versions --pre -i https://test.pypi.org/simple/ "$NAME" | grep -F "$VERSION"; then
               break
             fi
             [[ "$count" -gt 5 ]] && echo "Not found ${VERSION}" && exit 1
