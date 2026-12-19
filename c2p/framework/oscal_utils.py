@@ -55,7 +55,7 @@ def reviewed_controls(component_definition: ComponentDefinition) -> ReviewedCont
     for component in component_definition.components:
         if is_component_type_validation(component.type):
             continue
-        for control_impl in component.control_implementations:
+        for control_impl in as_list(component.control_implementations):
             selectControls = []
             for impl_req in control_impl.implemented_requirements:
                 statement_ids = []
