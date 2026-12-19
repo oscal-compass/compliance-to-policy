@@ -1,5 +1,8 @@
 # CHANGELOG
 
+> This file covers v0.1.0 through v1.0.0 and is no longer updated.
+> Releases from v1.1.0 onward are documented in [GitHub Releases](https://github.com/oscal-compass/compliance-to-policy/releases).
+
 ## v1.0.0 (2026-11-10)
 
 ### Breaking

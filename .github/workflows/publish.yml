@@ -7,6 +7,10 @@
 # To get a newer version, you will need to update the SHA.
 # You can also reference a tag or branch, but the action may change without warning.
 
+# Publishes an existing GitHub Release to PyPI. Run it only after the release
+# workflow has passed for the same tag (TestPyPI and the integration test).
+# See RELEASING.md.
+
 name: publish
 
 on:
@@ -15,7 +19,15 @@ on:
       release-tag:
         type: string
         required: true
-        description: Git tag of the istribution to be published
+        description: Git tag of the distribution to be published
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ inputs.release-tag }}
+  cancel-in-progress: false
+
 jobs:
   publish-to-pypi:
     name: Publish to PyPI
@@ -26,13 +38,40 @@ jobs:
       url: https://pypi.org/p/compliance-to-policy
 
     permissions:
+      contents: read
       id-token: write  # IMPORTANT: mandatory for trusted publishing
 
     steps:
-      - name: Download the distributions from release
-        run: gh release download ${{ github.event.inputs.release-tag }} -D dist -p '*.tar.gz' -p '*.whl'
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      # Before anything is downloaded or uploaded: the tag exists on origin, it
+      # is signed and GitHub reports it Verified, its version equals
+      # project.version at the tag, and a GitHub Release exists for it.
+      - name: Check the tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.REPOSITORY }}
+          TAG: ${{ inputs.release-tag }}
+        run: bash .github/scripts/check-release-tag.sh "$TAG" --release-must-exist
+      - name: Download the distributions from release
+        run: gh release download "$TAG" -D dist -p '*.tar.gz' -p '*.whl' -p 'SHA256SUMS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release-tag }}
+      - name: Verify the distributions against SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          [ -f SHA256SUMS ] || { echo "::error::the release has no SHA256SUMS"; exit 1; }
+          sha256sum --check --strict SHA256SUMS
+          # Every file about to be uploaded has to be one that SHA256SUMS lists.
+          listed="$(awk '{print $2}' SHA256SUMS | sed 's/^\*//' | sort)"
+          present="$(printf '%s\n' *.whl *.tar.gz | sort)"
+          if [ "$listed" != "$present" ]; then
+            echo "::error::release assets do not match SHA256SUMS"
+            diff <(echo "$listed") <(echo "$present") || true
+            exit 1
+          fi
+          rm SHA256SUMS  # only the dists go to PyPI
       - name: Publish distribution 📦 to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
