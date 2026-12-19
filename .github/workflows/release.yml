@@ -7,70 +7,67 @@
 # To get a newer version, you will need to update the SHA.
 # You can also reference a tag or branch, but the action may change without warning.
 
+# Releases are cut by hand; RELEASING.md has the exact steps. In short: bump
+# project.version in a PR, sign and push the tag yourself, then run this
+# workflow with that tag. The workflow only reads the tag. It never creates or
+# signs one, so CI holds no signing key.
+#
+# There is deliberately no `push:` trigger. PyPI and TestPyPI refuse to take a
+# version twice, so an accidental tag push would burn that version for good.
+
 name: release
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: true
+        description: Signed tag to release (e.g. v1.1.0). Push it before running this.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build with semantic versioning
+  verify:
+    name: Verify tag
     runs-on: ubuntu-latest
     outputs:
-      release-tag: ${{ steps.release.outputs.tag }}
-      release-version: ${{ steps.release.outputs.version }}
-    permissions:
-      contents: write
+      release-tag: ${{ steps.guards.outputs.tag }}
+      release-version: ${{ steps.guards.outputs.version }}
+      package-name: ${{ steps.guards.outputs.name }}
+      prerelease: ${{ steps.guards.outputs.prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Python Semantic Release
-        id: release
-        uses: python-semantic-release/python-semantic-release@v9.8.7
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          # Sign the release commit and tag with an SSH key. The action writes the
-          # pair to ~/.ssh, loads it into an ssh-agent and sets commit.gpgsign and
-          # tag.gpgsign; those apply because semantic-release shells out to git
-          # rather than writing objects itself. The committer has to be the account
-          # that owns the signing key, with an email verified on it, or GitHub will
-          # not mark the signature Verified.
-          git_committer_name: ${{ vars.RELEASE_COMMITTER_NAME }}
-          git_committer_email: ${{ vars.RELEASE_COMMITTER_EMAIL }}
-          ssh_public_signing_key: ${{ vars.RELEASE_SSH_PUBLIC_KEY }}
-          ssh_private_signing_key: ${{ secrets.RELEASE_SSH_PRIVATE_KEY }}
-      - name: Check release
-        if: steps.release.outputs.released == 'false'
-        run: |
-          echo 'No release will be made since there are no release commits. See also Commit Parsers configuration.'
-          exit 1
-      - name: Check signatures
-        if: steps.release.outputs.released == 'true'
+      # Four guards, all before anything is built: the tag exists on origin,
+      # it is signed and GitHub reports it Verified, its version equals
+      # project.version at the tag, and no GitHub Release exists for it yet.
+      - name: Check the tag
+        id: guards
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          set -euo pipefail
-          commit="$(git rev-list -n 1 "$TAG")"
+          TAG: ${{ inputs.tag }}
+        run: bash .github/scripts/check-release-tag.sh "$TAG" --release-must-not-exist
 
-          # The objects first. A release that pushed unsigned ones has failed, and
-          # nothing later in this workflow would notice.
-          git cat-file commit "$commit" | grep -q '^gpgsig' \
-            || { echo "::error::release commit $commit is not signed"; exit 1; }
-          git cat-file tag "$TAG" | grep -q 'BEGIN SSH SIGNATURE' \
-            || { echo "::error::tag $TAG is not signed"; exit 1; }
-
-          # Then what GitHub makes of them. Verified additionally needs the key on
-          # the committer's account and the committer email verified there, neither
-          # of which the objects can tell us.
-          verification="$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit" --jq '.commit.verification')"
-          echo "commit $commit: $verification"
-          [ "$(printf '%s' "$verification" | jq -r '.verified')" = "true" ] || {
-            echo "::error::GitHub did not verify the release commit: $(printf '%s' "$verification" | jq -r '.reason')"
-            exit 1
-          }
+  build:
+    name: Build
+    needs:
+      - verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write      # build provenance attestation
+      attestations: write  # build provenance attestation
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.verify.outputs.release-tag }}
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
         with:
@@ -81,6 +78,17 @@ jobs:
       - name: Build
         run: |
           make build
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum -- *.whl *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
       - name: Store the distribution packages
         uses: actions/upload-artifact@v4
         with:
@@ -90,13 +98,13 @@ jobs:
   publish-to-github:
     name: Publish to GitHub
     needs:
+      - verify
       - build
     runs-on: ubuntu-latest
 
     permissions:
-      contents: write
-      packages: write
-      id-token: write  # IMPORTANT: mandatory for trusted publishing
+      contents: write  # create the release
+      id-token: write  # sigstore signing
 
     steps:
       - name: Download all the dists
@@ -110,32 +118,48 @@ jobs:
           inputs: |
             ./dist/*.tar.gz
             ./dist/*.whl
-      - name: Upload package distributions to GitHub Releases
-        run: gh release upload ${{needs.build.outputs.release-tag}} ./dist/*
+      - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.REPOSITORY }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.release-tag }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(--verify-tag --title "$TAG" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          # The wheel, the sdist, their .sigstore.json bundles and SHA256SUMS.
+          gh release create "$TAG" "${args[@]}" ./dist/*
 
   publish-to-testpypi:
     name: Publish to TestPyPI
     needs:
-      - build
+      - verify
       - publish-to-github
     runs-on: ubuntu-latest
 
     environment:
       name: testpypi
-      url: https://pypi.org/p/compliance-to-policy
+      url: https://test.pypi.org/p/${{ needs.verify.outputs.package-name }}
 
     permissions:
+      contents: read
       id-token: write  # IMPORTANT: mandatory for trusted publishing
 
     steps:
       - name: Download the distributions from release
-        run: gh release download ${{needs.build.outputs.release-tag}} -D dist -p '*.tar.gz' -p '*.whl'
+        run: gh release download "$TAG" -D dist -p '*.tar.gz' -p '*.whl' -p 'SHA256SUMS'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.REPOSITORY }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.release-tag }}
+      - name: Verify the distributions against SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          rm SHA256SUMS
       - name: Publish distribution 📦 to TestPyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
@@ -144,7 +168,7 @@ jobs:
   test:
     name: Integration Test
     needs:
-      - build
+      - verify
       - publish-to-testpypi
     runs-on: ubuntu-latest
 
@@ -152,27 +176,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{needs.build.outputs.release-tag}}
+          ref: refs/tags/${{ needs.verify.outputs.release-tag }}
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
       - name: Install
+        env:
+          NAME: ${{ needs.verify.outputs.package-name }}
+          VERSION: ${{ needs.verify.outputs.release-version }}
         run: |
-          version=${{needs.build.outputs.release-version}}
-          version=${version/-rc./rc}
           count=0
           while :; do
-            count=$(($count+1))
-            echo "Check if ${version} is available or not ...$count"
-            if pip index versions -i https://test.pypi.org/simple/ compliance-to-policy | grep ${version};then
+            count=$((count+1))
+            echo "Check if ${NAME} ${VERSION} is available or not ...$count"
+            if pip index versions -i https://test.pypi.org/simple/ "$NAME" | grep -F "$VERSION"; then
               break
             fi
-            [[ "$count" -gt 5 ]] && echo "Not found ${version}" && exit 1
+            [[ "$count" -gt 5 ]] && echo "Not found ${VERSION}" && exit 1
             sleep 5
           done
-          pip index versions -i https://test.pypi.org/simple/ compliance-to-policy | grep ${version}
-          pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple compliance-to-policy==${version}
+          pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple "${NAME}==${VERSION}"
           pip install pytest
       - name: Run test
         run: make it
