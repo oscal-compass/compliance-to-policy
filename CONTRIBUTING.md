@@ -49,7 +49,7 @@ In trestle's CI environment this results in the following rules:
 1. All PR's title's MUST be formed as an [convention commit](https://www.conventionalcommits.org/en/v1.0.0-beta.2/)
    1. This is checked by the `Lint PR` action
 1. All PR's to `main` should close at least one issue by [linking the PR to an issue](https://docs.github.com/en/issues/tracking-your-work-with-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword).
-1. C2P will release on demand.
+1. C2P will release on demand. Maintainers follow [RELEASING.md](/RELEASING.md).
 1. Each feature/fix/chore (PR into develop) be represented by a single commit into develop / main with a coherent title (in the PR).
    1. The C2P preference for doing this is to use squash merge functionality when merging a PR into develop.
 1. Developers *MUST* pass the required CI checks for each PR.
