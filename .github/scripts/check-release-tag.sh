@@ -14,8 +14,10 @@
 #   2. it is an annotated tag that carries a signature, and GitHub reports
 #      that signature as Verified
 #   3. project.version in pyproject.toml at the tag equals the tag version
-#   4. a GitHub Release for the tag does not exist yet (release.yml) or
-#      already exists (publish.yml)
+#   4. no published GitHub Release for the tag exists yet (release.yml), or
+#      a published, non-draft Release exists (publish.yml). release.yml
+#      creates the Release as a draft and publishes it only after the
+#      integration test passes, so a draft means that run did not finish.
 #
 # When GITHUB_OUTPUT is set, tag, version, name and prerelease are written
 # to it for later jobs.
@@ -104,17 +106,33 @@ if [ "$project_version" != "$VERSION" ]; then
 fi
 echo "project.version at $TAG is $project_version"
 
-# 4. Release state.
+# 4. Release state. The releases/tags endpoint is documented to return a
+#    published release, so a draft should read as 404. That is not relied on:
+#    if a release does come back, its draft flag is checked as well.
 status="$(http_status "repos/$repo/releases/tags/$TAG")"
-case "$MODE:$status" in
-  --release-must-not-exist:404) echo "no GitHub Release exists for $TAG yet" ;;
-  --release-must-not-exist:200)
-    echo "::error::a GitHub Release for $TAG already exists"
+draft=""
+if [ "$status" = 200 ]; then
+  draft="$(gh api "repos/$repo/releases/tags/$TAG" --jq '.draft')"
+  case "$draft" in
+    true | false) ;;
+    *)
+      echo "::error::could not read the draft flag of the GitHub Release for $TAG"
+      exit 1
+      ;;
+  esac
+fi
+case "$MODE:$status:$draft" in
+  --release-must-not-exist:404:) echo "no published GitHub Release exists for $TAG yet" ;;
+  --release-must-not-exist:200:true)
+    echo "only a draft GitHub Release exists for $TAG (left by an earlier run that did not finish); it will be replaced"
+    ;;
+  --release-must-not-exist:200:false)
+    echo "::error::a published GitHub Release for $TAG already exists"
     exit 1
     ;;
-  --release-must-exist:200) echo "GitHub Release for $TAG exists" ;;
-  --release-must-exist:404)
-    echo "::error::no GitHub Release exists for $TAG; run the release workflow for it first"
+  --release-must-exist:200:false) echo "a published GitHub Release for $TAG exists" ;;
+  --release-must-exist:200:true | --release-must-exist:404:)
+    echo "::error::no published GitHub Release exists for $TAG. The release workflow publishes it only after every job has passed, so that run either failed or has not been started."
     exit 1
     ;;
   *)

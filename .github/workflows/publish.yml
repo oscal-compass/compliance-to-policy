@@ -7,8 +7,9 @@
 # To get a newer version, you will need to update the SHA.
 # You can also reference a tag or branch, but the action may change without warning.
 
-# Publishes an existing GitHub Release to PyPI. Run it only after the release
-# workflow has passed for the same tag (TestPyPI and the integration test).
+# Publishes an existing GitHub Release to PyPI. The release workflow keeps the
+# Release as a draft until TestPyPI and the integration test have passed, and
+# this workflow refuses a tag whose Release is missing or still a draft.
 # See RELEASING.md.
 
 name: publish
@@ -46,7 +47,8 @@ jobs:
         uses: actions/checkout@v4
       # Before anything is downloaded or uploaded: the tag exists on origin, it
       # is signed and GitHub reports it Verified, its version equals
-      # project.version at the tag, and a GitHub Release exists for it.
+      # project.version at the tag, and a published (non-draft) GitHub Release
+      # exists for it, which means every job of the release workflow passed.
       - name: Check the tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
