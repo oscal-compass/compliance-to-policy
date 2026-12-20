@@ -113,7 +113,7 @@ def test_aggregating_matches_checks_from_every_validation_component(tmp_path):
     observations = c2p.result_to_oscal().results[0].observations
 
     # one engine only: still filtered to the configured PVP, so nothing matches 'other-check'
-    assert observations == []
+    assert observations is None
 
 
 def test_the_single_engine_path_is_unchanged(tmp_path):
@@ -132,7 +132,7 @@ def test_a_result_with_only_findings_and_local_definitions_is_accepted():
 
     result = c2p.result_to_oscal().results[0]
 
-    assert result.observations == []
+    assert result.observations is None
     assert result.findings is None
 
 
@@ -145,7 +145,7 @@ def test_an_observation_without_subjects_is_accepted():
     observations = c2p.result_to_oscal().results[0].observations
 
     assert len(observations) == 1
-    assert observations[0].subjects == []
+    assert observations[0].subjects is None
 
 
 def test_a_given_title_is_kept_when_the_description_is_missing():
