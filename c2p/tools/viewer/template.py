@@ -32,10 +32,12 @@ Rule `{{ rule_result.id}}`:
   - Subject UUID: {{ subject.uuid }}
     - Title: {{ subject.title }}
     - Result: {{ subject.result}}
+{%- if subject.reason %}
     - Reason:
       ```
       {{ subject.reason }}
       ```
+{%- endif %}
 {% endfor %}
 </details>
 {% else %}

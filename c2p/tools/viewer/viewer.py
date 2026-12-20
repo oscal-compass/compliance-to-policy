@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 
 from jinja2 import Template
 from pydantic.v1 import BaseModel
+from trestle.common.list_utils import as_list
 from trestle.oscal.assessment_results import AssessmentResults, Observation
 from trestle.oscal.common import Property
 from trestle.oscal.component import ComponentDefinition, DefinedComponent
@@ -31,7 +32,7 @@ class SubjectResult(BaseModel):
     uuid: str
     title: str
     result: str
-    reason: str
+    reason: Optional[str] = None
 
 
 class RuleResult(BaseModel):
@@ -50,16 +51,16 @@ class RenderedComponent(BaseModel):
     control_results: List[ControlResult] = []
 
 
-def find_observation(observations: List[Observation], check_id) -> Optional[Observation]:
-    for observation in observations:
-        for prop in observation.props:
+def find_observation(observations: Optional[List[Observation]], check_id) -> Optional[Observation]:
+    for observation in as_list(observations):
+        for prop in as_list(observation.props):
             if prop.name == 'assessment-rule-id' and prop.value == check_id:
                 return observation
     return None
 
 
-def get_prop_value(props: List[Property], name):
-    p = next(filter(lambda x: x.name == name, props), None)
+def get_prop_value(props: Optional[List[Property]], name):
+    p = next(filter(lambda x: x.name == name, as_list(props)), None)
     return p.value if p != None else None
 
 
@@ -92,11 +93,11 @@ def render(assessment_results: AssessmentResults, component_definition: Componen
     render_components = []
     for component in components:
         rendered_component = RenderedComponent(title=component.title)
-        for control_imple in component.control_implementations:
+        for control_imple in as_list(component.control_implementations):
             for imple_req in control_imple.implemented_requirements:
                 control_id = imple_req.control_id
                 control_result = ControlResult(id=control_id)
-                for prop in filter(lambda x: x.name == 'Rule_Id', imple_req.props):
+                for prop in filter(lambda x: x.name == 'Rule_Id', as_list(imple_req.props)):
                     rule_id = prop.value
                     pvp, rule_set = get_pvp_rule_pair(rule_id)
                     if rule_set != None:
@@ -105,7 +106,7 @@ def render(assessment_results: AssessmentResults, component_definition: Componen
                         )
                         o = find_observation(assessment_results.results[0].observations, rule_set['Rule_Id'])
                         if o != None:
-                            for subject in o.subjects:
+                            for subject in as_list(o.subjects):
                                 result = get_prop_value(subject.props, 'result')
                                 result = f'{result} {get_pass_fail_icon(result)}'
                                 reason = get_prop_value(subject.props, 'reason')
