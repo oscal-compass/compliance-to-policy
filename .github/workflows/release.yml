@@ -14,6 +14,10 @@
 #
 # There is deliberately no `push:` trigger. PyPI and TestPyPI refuse to take a
 # version twice, so an accidental tag push would burn that version for good.
+#
+# The GitHub Release is created as a draft and only published by the last job,
+# after the integration test has passed. publish.yml refuses a tag without a
+# published Release, so it cannot upload a release whose run did not finish.
 
 name: release
 
@@ -46,7 +50,8 @@ jobs:
         uses: actions/checkout@v4
       # Four guards, all before anything is built: the tag exists on origin,
       # it is signed and GitHub reports it Verified, its version equals
-      # project.version at the tag, and no GitHub Release exists for it yet.
+      # project.version at the tag, and no published GitHub Release exists
+      # for it yet. A draft left by an earlier failed run is allowed.
       - name: Check the tag
         id: guards
         env:
@@ -118,7 +123,24 @@ jobs:
           inputs: |
             ./dist/*.tar.gz
             ./dist/*.whl
-      - name: Create the GitHub Release
+      # A run for this tag that failed after this job leaves a draft behind.
+      # gh release create would add a second draft rather than replace it, so
+      # remove any draft for the tag first. verify has already refused a
+      # published Release, and only drafts are deleted here.
+      - name: Remove drafts left by an earlier run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.release-tag }}
+        run: |
+          set -euo pipefail
+          ids="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft and .tag_name == env.TAG) | .id')"
+          for id in $ids; do
+            echo "deleting draft release $id for $TAG"
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"
+          done
+      - name: Create the GitHub Release as a draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -126,7 +148,7 @@ jobs:
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           set -euo pipefail
-          args=(--verify-tag --title "$TAG" --generate-notes)
+          args=(--draft --verify-tag --title "$TAG" --generate-notes)
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
@@ -145,11 +167,11 @@ jobs:
       url: https://test.pypi.org/p/${{ needs.verify.outputs.package-name }}
 
     permissions:
-      contents: read
+      contents: write  # the Release is still a draft; reading a draft needs write
       id-token: write  # IMPORTANT: mandatory for trusted publishing
 
     steps:
-      - name: Download the distributions from release
+      - name: Download the distributions from the draft release
         run: gh release download "$TAG" -D dist -p '*.tar.gz' -p '*.whl' -p 'SHA256SUMS'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -200,3 +222,23 @@ jobs:
           pip install pytest
       - name: Run test
         run: make it
+
+  publish-release:
+    name: Publish the GitHub Release
+    needs:
+      - verify
+      - test
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write  # publish the draft
+
+    steps:
+      # The last step of the run. Only now does the tag get a published
+      # Release, which is what publish.yml requires before uploading to PyPI.
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.release-tag }}
+        run: gh release edit "$TAG" --draft=false
