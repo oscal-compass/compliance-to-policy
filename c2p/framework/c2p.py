@@ -237,6 +237,7 @@ class C2P:
     def _get_result(self, pvp_results: List[PVPResult]) -> Result:
         """Return one result covering every PVP whose results were collected."""
         findings = [f for r in pvp_results if r.findings != None for f in r.findings]
+        observations = self._get_observations(pvp_results)
         links = [l for r in pvp_results if r.links != None for l in r.links]
         # local_definitions describes the inventory the subjects belong to, which is a property
         # of the system rather than of the engine that looked at it, so the first engine to
@@ -248,7 +249,9 @@ class C2P:
             title=self._c2p_config.result_title,
             description=self._c2p_config.result_description,
             start=oscal_utils.get_datetime_str(),
-            observations=self._get_observations(pvp_results),
+            # OSCAL gives `observations` and `subjects` minItems 1, as it does `statement-ids` in
+            # reviewed_controls, so an empty list is omitted rather than written as `[]`.
+            observations=observations if observations != [] else None,
             reviewed_controls=oscal_utils.reviewed_controls(self._component_root.component_definition),
             local_definitions=local_definitions,
             findings=findings if findings != [] else None,
@@ -300,7 +303,7 @@ class C2P:
                     description=observation.title,
                     methods=observation.methods,
                     props=props,
-                    subjects=subjects,
+                    subjects=subjects if subjects != [] else None,
                     collected=observation.collected,
                 )
                 if len(relevant_evidences) > 0:
