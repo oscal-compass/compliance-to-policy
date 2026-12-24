@@ -81,6 +81,10 @@ the **Publish to GitHub** job deletes drafts for the tag and creates a new one.
 The Release stays a draft, visible only to people with write access, until the last
 job, **Publish the GitHub Release**, runs after the integration test has passed.
 
+The integration test waits up to about 5 minutes for the new version to show up on
+TestPyPI (20 checks, 15 seconds apart; `MAX_CHECKS` and `WAIT_SECONDS` in
+`release.yml`). If the index takes longer than that, use **Re-run failed jobs**.
+
 A version that contains `a`, `b`, `rc` or `.dev` is marked as a pre-release on GitHub.
 
 ## 4. Publish to PyPI

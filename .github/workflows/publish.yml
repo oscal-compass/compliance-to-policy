@@ -61,19 +61,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release-tag }}
       - name: Verify the distributions against SHA256SUMS
-        working-directory: dist
-        run: |
-          set -euo pipefail
-          [ -f SHA256SUMS ] || { echo "::error::the release has no SHA256SUMS"; exit 1; }
-          sha256sum --check --strict SHA256SUMS
-          # Every file about to be uploaded has to be one that SHA256SUMS lists.
-          listed="$(awk '{print $2}' SHA256SUMS | sed 's/^\*//' | sort)"
-          present="$(printf '%s\n' *.whl *.tar.gz | sort)"
-          if [ "$listed" != "$present" ]; then
-            echo "::error::release assets do not match SHA256SUMS"
-            diff <(echo "$listed") <(echo "$present") || true
-            exit 1
-          fi
-          rm SHA256SUMS  # only the dists go to PyPI
+        run: bash .github/scripts/verify-dist-checksums.sh dist
       - name: Publish distribution 📦 to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

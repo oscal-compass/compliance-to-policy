@@ -171,6 +171,10 @@ jobs:
       id-token: write  # IMPORTANT: mandatory for trusted publishing
 
     steps:
+      # For the checksum script. Before the download, because checkout cleans
+      # the workspace.
+      - name: Checkout repository
+        uses: actions/checkout@v4
       - name: Download the distributions from the draft release
         run: gh release download "$TAG" -D dist -p '*.tar.gz' -p '*.whl' -p 'SHA256SUMS'
         env:
@@ -178,10 +182,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.release-tag }}
       - name: Verify the distributions against SHA256SUMS
-        working-directory: dist
-        run: |
-          sha256sum --check --strict SHA256SUMS
-          rm SHA256SUMS
+        run: bash .github/scripts/verify-dist-checksums.sh dist
       - name: Publish distribution 📦 to TestPyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
@@ -203,20 +204,28 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
+      # TestPyPI's index can take a while to list a new upload. Wait
+      # up to about 5 minutes: 20 checks, 15 seconds apart.
       - name: Install
         env:
           NAME: ${{ needs.verify.outputs.package-name }}
           VERSION: ${{ needs.verify.outputs.release-version }}
+          MAX_CHECKS: 20
+          WAIT_SECONDS: 15
         run: |
           count=0
           while :; do
             count=$((count+1))
-            echo "Check if ${NAME} ${VERSION} is available or not ...$count"
-            if pip index versions --pre -i https://test.pypi.org/simple/ "$NAME" | grep -F "$VERSION"; then
+            echo "Check if ${NAME} ${VERSION} is available or not ...$count/$MAX_CHECKS"
+            # One version per line, matched whole (-x), so that 1.1.0rc1 is not
+            # taken for 1.1.0.
+            if pip index versions --pre -i https://test.pypi.org/simple/ "$NAME" \
+              | sed -n 's/^Available versions: //p' | tr -d ' ' | tr ',' '\n' \
+              | grep -Fx -- "$VERSION"; then
               break
             fi
-            [[ "$count" -gt 5 ]] && echo "Not found ${VERSION}" && exit 1
-            sleep 5
+            [[ "$count" -ge "$MAX_CHECKS" ]] && echo "Not found ${VERSION}" && exit 1
+            sleep "$WAIT_SECONDS"
           done
           pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple "${NAME}==${VERSION}"
           pip install pytest
